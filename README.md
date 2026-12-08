@@ -56,7 +56,8 @@ Compara cada item lado a lado com os valores praticados no mercado brasileiro:
 O diferencial do **ComparaGuai** não é apenas encontrar o menor preço, mas **provar que a oferta é válida, o produto é equivalente e o cálculo é auditável**.
 
 ### 1. Implementado atualmente (Coleta Resiliente e Filtro *Fail-Closed*)
-- **Ingestão resiliente (URL + PDF):** leitura direta de URLs compartilhadas utilizando `curl_cffi` com impersonação de assinatura TLS/HTTP2 de navegador para evitar bloqueios em ambientes de nuvem, além de contingência via upload de PDF (`PyMuPDF` / `fitz`) que extrai lojas, produtos, quantidades e preços, recuperando automaticamente as imagens dos itens a partir dos resultados encontrados no Brasil.
+- **Ingestão resiliente (URL + PDF com OCR):** leitura direta de URLs compartilhadas utilizando `curl_cffi` com impersonação de assinatura TLS/HTTP2 de navegador para evitar bloqueios em ambientes de nuvem, além de contingência via upload de PDF (`PyMuPDF` / `fitz`) com fallback automático de **Tesseract OCR** (`pytesseract` + `Pillow`) para arquivos gerados pelo navegador com fontes em curvas ou imagem.
+- **Recuperação de imagens controlada por flag:** reaproveita a foto da oferta brasileira quando válida; quando ausente ou marcada como placeholder de imagem indisponível, aciona busca secundária com validação semântica de marca e modelo sem interferir nos preços.
 - **Normalização determinística via Autocomplete BR:** consulta sugestões públicas do **Mercado Livre** e **Amazon Brasil** (persistidas em cache no banco de dados) para converter títulos internacionais do Paraguai nos termos reais buscados no Brasil, sem depender de cotas externas de LLMs.
 - **Filtro rigoroso (*fail-closed*):** exige correspondência de **marca**, **submarca** (evitando colisões como *Xiaomi* vs. *Redmi*) e **modelo**, descarta acessórios, itens usados e domínios de lojas paraguaias com `.com.br`. Quando não há evidência suficiente ou ocorre bloqueio na fonte, exibe **"A confirmar"**.
 - **Fontes consultadas no Brasil:** Mercado Livre, Amazon Brasil, Buscapé / Zoom, Promobit, Google Shopping, Shopee Brasil e metabusca local via **SearXNG**. *(A confirmação de disponibilidade em estoque depende dos metadados expostos por cada fonte.)*
@@ -97,7 +98,7 @@ O sistema adota uma arquitetura de **monólito modular** conteinerizado (Docker 
              ▼                               ▼
 ┌─────────────────────────┐     ┌──────────────────────────┐
 │     Fontes de Dados     │     │       Persistência       │
-│  Scrapers PY/BR · PDF   │     │ SQLite / PostgreSQL Neon │
+│  Scrapers PY/BR · OCR   │     │ SQLite / PostgreSQL Neon │
 │   (Módulos Isolados)    │     │   · Histórico Auditável  │
 └─────────────────────────┘     └──────────────────────────┘
 ```
@@ -125,10 +126,10 @@ docker compose up --build -d
 | Camada / Ferramenta | Tecnologia | Status / Papel no Projeto |
 | :--- | :--- | :--- |
 | **Front-end** | React, TypeScript, Vite, Tailwind CSS | **Implementado:** interface direta com abas para link ou PDF e cards comparativos |
-| **Back-end & Coleta** | Python 3.12, FastAPI, Uvicorn, `curl-cffi`, `PyMuPDF`, `httpx`, `bs4`, `lxml` | **Implementado:** API REST, scraping resiliente com impersonação TLS, parser de PDF e normalização via Autocomplete |
+| **Back-end & Coleta** | Python 3.12, FastAPI, Uvicorn, `curl-cffi`, `PyMuPDF`, `Tesseract OCR`, `pytesseract`, `Pillow`, `httpx`, `bs4`, `lxml` | **Implementado:** API REST, scraping resiliente com impersonação TLS, parser de PDF com fallback OCR e normalização via Autocomplete |
 | **Persistência & Busca** | SQLite (local), PostgreSQL / Neon (nuvem), SearXNG | **Implementado:** cache de normalizações, reputação de lojas e metabusca local |
 | **Infraestrutura** | Docker, Docker Compose, Nginx, Vercel, Render, Git/GitHub | **Implementado:** orquestração local de containers e hospedagem online em produção |
-| **Precisão & Testes** | `decimal.Decimal`, Pytest, Jest, GitHub Actions | **Fase 2:** precisão monetária, suíte TDD e pipeline de CI |
+| **Precisão & Testes** | `decimal.Decimal`, Pytest / `unittest`, Jest, GitHub Actions | **Parcial / Fase 2:** testes unitários de parser PDF/OCR e imagens implementados; `Decimal` e CI em andamento |
 | **Especificação & IA** | GitHub Spec Kit (SDD), Google Antigravity, Superpowers, MCP | **Fases 2 a 4:** especificações formais, execução assistida e integração de ferramentas |
 
 ---
@@ -139,7 +140,7 @@ O plano de evolução está dividido em fases sequenciais abrangendo **Engenhari
 
 ### Fase 1: Fundação, Coleta Resiliente e Deploy Inicial (Concluído)
 - [x] Estrutura full-stack (`FastAPI` + `React/TypeScript`) conteinerizada com Docker Compose
-- [x] Importação resiliente de listas do Compras Paraguai via URL (`curl_cffi`) e upload de PDF (`PyMuPDF`) com recuperação de imagens no Brasil
+- [x] Importação resiliente de listas do Compras Paraguai via URL (`curl_cffi`) e upload de PDF (`PyMuPDF` + fallback `Tesseract OCR` para PDFs em curvas) com recuperação de imagens por flag
 - [x] Cálculo comparativo **Paraguai (4 meios)** × **Brasil (2 meios)**
 - [x] Normalização via Autocomplete BR e filtro *fail-closed* inicial
 - [x] Deploy em nuvem com front-end na **Vercel**, back-end no **Render** e banco **PostgreSQL (Neon)**
@@ -147,7 +148,7 @@ O plano de evolução está dividido em fases sequenciais abrangendo **Engenhari
 ### Fase 2: Fundação de Engenharia, Testes e Modularização (Em andamento)
 - [ ] **Especificação formal (SDD):** definir regras de negócio e critérios de aceite com **GitHub Spec Kit**
 - [ ] **Motor financeiro com `Decimal`:** eliminar `float` em câmbio, spreads e arredondamentos, retornando a memória de cálculo completa
-- [ ] **Suíte de testes automatizados (TDD) + CI:** cobrir cálculos financeiros, matching *fail-closed* e parsers HTML/PDF (com mocks) via **Pytest**, **Jest** e **GitHub Actions**
+- [ ] **Suíte de testes automatizados (TDD) + CI:** expandir a cobertura atual (parser PDF/OCR e fallback de imagens) para cálculos financeiros e matching *fail-closed* via **Pytest**, **Jest** e **GitHub Actions**
 - [ ] **Modularização por fontes:** desacoplar `scraper.py` em provedores isolados (`sources/paraguay/` e `sources/brazil/`) com interface padronizada e timeouts individuais
 
 ### Fase 3: Rastreabilidade, Inteligência de Compra e UX
@@ -167,28 +168,30 @@ O plano de evolução está dividido em fases sequenciais abrangendo **Engenhari
 ```text
 ComparaGuai/
 ├── backend/
-│   ├── calculations.py   # Cálculos de câmbio, spreads e meios de pagamento (em refatoração para Decimal)
-│   ├── database.py       # Conexão, auto-inicialização e persistência (SQLite / PostgreSQL)
-│   ├── main.py           # Rotas e API FastAPI (importação por URL e upload de PDF)
-│   ├── models.py         # Modelos e schemas de dados
-│   ├── scraper.py        # Scrapers PY/BR (curl_cffi), parser de PDF (PyMuPDF), Autocomplete e matching
-│   ├── requirements.txt  # Dependências Python
-│   ├── Dockerfile        # Imagem do back-end (Python 3.12 + Uvicorn)
+│   ├── tests/
+│   │   └── test_pdf_ocr_parser.py  # Testes unitários do parser PDF/OCR e fallback de imagens
+│   ├── calculations.py             # Cálculos de câmbio, spreads e meios de pagamento (em refatoração para Decimal)
+│   ├── database.py                 # Conexão, auto-inicialização e persistência (SQLite / PostgreSQL)
+│   ├── main.py                     # Rotas e API FastAPI (importação por URL e upload de PDF)
+│   ├── models.py                   # Modelos e schemas de dados
+│   ├── scraper.py                  # Scrapers PY/BR (curl_cffi), parser PDF/OCR, Autocomplete e matching
+│   ├── requirements.txt            # Dependências Python
+│   ├── Dockerfile                  # Imagem do back-end (Python 3.12 + Tesseract OCR + Uvicorn)
 │   └── .dockerignore
 ├── frontend/
 │   ├── src/
-│   │   ├── assets/       # Imagens e recursos visuais
-│   │   ├── App.tsx       # Interface principal, abas de link/PDF e cards comparativos
-│   │   ├── api.ts        # Cliente de integração com a API
-│   │   ├── theme.css     # Estilização e tema
-│   │   └── types.ts      # Tipagens TypeScript
+│   │   ├── assets/                 # Imagens e recursos visuais
+│   │   ├── App.tsx                 # Interface principal, abas de link/PDF e cards comparativos
+│   │   ├── api.ts                  # Cliente de integração com a API
+│   │   ├── theme.css               # Estilização e tema
+│   │   └── types.ts                # Tipagens TypeScript
 │   ├── index.html
 │   ├── package.json
 │   ├── vite.config.ts
-│   ├── Dockerfile        # Build React/Vite + servidor Nginx
+│   ├── Dockerfile                  # Build React/Vite + servidor Nginx
 │   └── .dockerignore
-├── searxng/              # Configuração do motor de metabusca local (SearXNG)
-├── docker-compose.yml    # Orquestração dos serviços (frontend, backend, searxng) e volume do banco
+├── searxng/                        # Configuração do motor de metabusca local (SearXNG)
+├── docker-compose.yml              # Orquestração dos serviços (frontend, backend, searxng) e volume do banco
 ├── .gitignore
 └── README.md
 ```
