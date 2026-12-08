@@ -1,6 +1,6 @@
 # ⚖️ ComparaGuai
 
-> **Nota sobre este repositório:** este é o repositório público de apresentação e portfólio do **ComparaGuai**. Aqui você encontra a documentação técnica, a arquitetura e a estrutura de diretórios do projeto. O código-fonte completo e o motor de comparação operam em um repositório privado (`comparaguai-core`). Em breve disponibilizaremos aqui o link da versão hospedada online para testes diretos sem necessidade de Docker. Para dúvidas, demonstrações ou contato profissional, envie um e-mail para **andreluizar@yahoo.com**.
+> **Nota sobre este repositório:** este é o repositório público de apresentação e portfólio do **ComparaGuai**. Aqui você encontra a documentação técnica, a arquitetura e a estrutura de diretórios do projeto. O código-fonte completo e o motor de comparação operam em um repositório privado (`comparaguai-core`). Acesse a demonstração hospedada online em **[comparaguai.vercel.app](https://comparaguai.vercel.app)** (no primeiro acesso após inatividade, o servidor gratuito leva cerca de 30 a 50 segundos para iniciar). Para dúvidas, demonstrações ou contato profissional, envie um e-mail para **andreluizar@yahoo.com**.
 
 ---
 
