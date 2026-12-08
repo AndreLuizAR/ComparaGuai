@@ -27,8 +27,8 @@ O **ComparaGuai** responde com precisão e rastreabilidade: **"Vale a pena compr
 
 ## 💡 Como funciona
 
-1. **Monte sua lista no Paraguai:** no [Compras Paraguai](https://www.comprasparaguai.com.br/), adicione os produtos desejados à sua lista de desejos e gere o **link público de compartilhamento** (ex.: `https://www.comprasparaguai.com.br/lista-desejos/compartilhada/...`).
-2. **Cole o link no ComparaGuai:** insira a URL pública da lista na plataforma.
+1. **Monte sua lista no Paraguai:** no [Compras Paraguai](https://www.comprasparaguai.com.br/), adicione os produtos desejados à sua lista de desejos e gere o **link público de compartilhamento** (ex.: `https://www.comprasparaguai.com.br/lista-desejos/compartilhada/...`) ou salve o arquivo pelo botão **"Imprimir / Salvar PDF"**.
+2. **Envie no ComparaGuai:** na tela inicial, cole a URL pública na aba **Link da lista** ou envie o arquivo gerado na aba **Enviar PDF da lista**.
 3. **Coleta, normalização, validação e cálculo:** o sistema extrai os itens, busca ofertas equivalentes no Brasil, aplica filtros *fail-closed* e apresenta o comparativo detalhado:
 
 ### 🛍️ No Paraguai (menor valor encontrado entre as lojas)
@@ -55,8 +55,9 @@ Compara cada item lado a lado com os valores praticados no mercado brasileiro:
 
 O diferencial do **ComparaGuai** não é apenas encontrar o menor preço, mas **provar que a oferta é válida, o produto é equivalente e o cálculo é auditável**.
 
-### 1. Implementado atualmente (Coleta e Filtro *Fail-Closed*)
-- **Normalização determinística via Autocomplete BR:** consulta sugestões públicas do **Mercado Livre** e **Amazon Brasil** (persistidas em cache no SQLite) para converter títulos internacionais do Paraguai nos termos reais buscados no Brasil, sem depender de cotas externas de LLMs.
+### 1. Implementado atualmente (Coleta Resiliente e Filtro *Fail-Closed*)
+- **Ingestão resiliente (URL + PDF):** leitura direta de URLs compartilhadas utilizando `curl_cffi` com impersonação de assinatura TLS/HTTP2 de navegador para evitar bloqueios em ambientes de nuvem, além de contingência via upload de PDF (`PyMuPDF` / `fitz`) que extrai lojas, produtos, quantidades e preços, recuperando automaticamente as imagens dos itens a partir dos resultados encontrados no Brasil.
+- **Normalização determinística via Autocomplete BR:** consulta sugestões públicas do **Mercado Livre** e **Amazon Brasil** (persistidas em cache no banco de dados) para converter títulos internacionais do Paraguai nos termos reais buscados no Brasil, sem depender de cotas externas de LLMs.
 - **Filtro rigoroso (*fail-closed*):** exige correspondência de **marca**, **submarca** (evitando colisões como *Xiaomi* vs. *Redmi*) e **modelo**, descarta acessórios, itens usados e domínios de lojas paraguaias com `.com.br`. Quando não há evidência suficiente ou ocorre bloqueio na fonte, exibe **"A confirmar"**.
 - **Fontes consultadas no Brasil:** Mercado Livre, Amazon Brasil, Buscapé / Zoom, Promobit, Google Shopping, Shopee Brasil e metabusca local via **SearXNG**. *(A confirmação de disponibilidade em estoque depende dos metadados expostos por cada fonte.)*
 
@@ -71,18 +72,18 @@ O diferencial do **ComparaGuai** não é apenas encontrar o menor preço, mas **
 
 ## 🏗️ Arquitetura (Atual vs. Alvo)
 
-O sistema adota uma arquitetura de **monólito modular** conteinerizado, evoluindo da estrutura inicial concentrada para camadas desacopladas por responsabilidade:
+O sistema adota uma arquitetura de **monólito modular** conteinerizado (Docker local e deploy em nuvem na **Vercel**, **Render** e **Neon**), evoluindo da estrutura inicial concentrada para camadas desacopladas por responsabilidade:
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
 │                         Frontend                         │
-│                    React + TypeScript                    │
+│               React + TypeScript (Vercel)                │
 └────────────────────────────┬─────────────────────────────┘
                              │
                              ▼
 ┌──────────────────────────────────────────────────────────┐
 │                           API                            │
-│           FastAPI · Rotas · Schemas · Auth               │
+│        FastAPI · Rotas · Schemas · Auth (Render)         │
 └────────────────────────────┬─────────────────────────────┘
                              │
              ┌───────────────┴───────────────┐
@@ -96,7 +97,7 @@ O sistema adota uma arquitetura de **monólito modular** conteinerizado, evoluin
              ▼                               ▼
 ┌─────────────────────────┐     ┌──────────────────────────┐
 │     Fontes de Dados     │     │       Persistência       │
-│  Scrapers PY e Brasil   │     │  Repositórios · SQLite   │
+│  Scrapers PY/BR · PDF   │     │ SQLite / PostgreSQL Neon │
 │   (Módulos Isolados)    │     │   · Histórico Auditável  │
 └─────────────────────────┘     └──────────────────────────┘
 ```
@@ -114,7 +115,7 @@ docker compose up --build -d
 
 - **Front-end:** `http://localhost:5173`
 - **Back-end (API / Swagger):** `http://localhost:8000/docs`
-- **Persistência SQLite:** salva no volume `comparaguai_data` (`/app/data/comparaguai.db`), com criação automática das tabelas na primeira execução.
+- **Persistência local:** salva em SQLite no volume `comparaguai_data` (`/app/data/comparaguai.db`), com criação automática das tabelas na primeira execução (em nuvem, utiliza PostgreSQL serverless via `DATABASE_URL` no Neon).
 - **Parar os containers:** `docker compose down`
 
 ---
@@ -123,10 +124,10 @@ docker compose up --build -d
 
 | Camada / Ferramenta | Tecnologia | Status / Papel no Projeto |
 | :--- | :--- | :--- |
-| **Front-end** | React, TypeScript, Vite, Tailwind CSS | **Implementado:** interface de entrada de listas e cards comparativos |
-| **Back-end & Coleta** | Python 3.12, FastAPI, Uvicorn, `httpx`, `bs4`, `lxml` | **Implementado:** API REST, scrapers assíncronos e normalização via Autocomplete |
-| **Persistência & Busca** | SQLite (`comparaguai.db`), SearXNG | **Implementado:** cache de normalizações, reputação de lojas e metabusca local |
-| **Infraestrutura** | Docker, Docker Compose, Nginx, Git/GitHub | **Implementado:** orquestração local de containers e versionamento |
+| **Front-end** | React, TypeScript, Vite, Tailwind CSS | **Implementado:** interface direta com abas para link ou PDF e cards comparativos |
+| **Back-end & Coleta** | Python 3.12, FastAPI, Uvicorn, `curl-cffi`, `PyMuPDF`, `httpx`, `bs4`, `lxml` | **Implementado:** API REST, scraping resiliente com impersonação TLS, parser de PDF e normalização via Autocomplete |
+| **Persistência & Busca** | SQLite (local), PostgreSQL / Neon (nuvem), SearXNG | **Implementado:** cache de normalizações, reputação de lojas e metabusca local |
+| **Infraestrutura** | Docker, Docker Compose, Nginx, Vercel, Render, Git/GitHub | **Implementado:** orquestração local de containers e hospedagem online em produção |
 | **Precisão & Testes** | `decimal.Decimal`, Pytest, Jest, GitHub Actions | **Fase 2:** precisão monetária, suíte TDD e pipeline de CI |
 | **Especificação & IA** | GitHub Spec Kit (SDD), Google Antigravity, Superpowers, MCP | **Fases 2 a 4:** especificações formais, execução assistida e integração de ferramentas |
 
@@ -136,16 +137,17 @@ docker compose up --build -d
 
 O plano de evolução está dividido em fases sequenciais abrangendo **Engenharia**, **Produto** e **Operação**:
 
-### Fase 1: Fundação e Coleta (Concluído)
+### Fase 1: Fundação, Coleta Resiliente e Deploy Inicial (Concluído)
 - [x] Estrutura full-stack (`FastAPI` + `React/TypeScript`) conteinerizada com Docker Compose
-- [x] Importação e leitura automática de listas públicas do Compras Paraguai
+- [x] Importação resiliente de listas do Compras Paraguai via URL (`curl_cffi`) e upload de PDF (`PyMuPDF`) com recuperação de imagens no Brasil
 - [x] Cálculo comparativo **Paraguai (4 meios)** × **Brasil (2 meios)**
 - [x] Normalização via Autocomplete BR e filtro *fail-closed* inicial
+- [x] Deploy em nuvem com front-end na **Vercel**, back-end no **Render** e banco **PostgreSQL (Neon)**
 
 ### Fase 2: Fundação de Engenharia, Testes e Modularização (Em andamento)
 - [ ] **Especificação formal (SDD):** definir regras de negócio e critérios de aceite com **GitHub Spec Kit**
 - [ ] **Motor financeiro com `Decimal`:** eliminar `float` em câmbio, spreads e arredondamentos, retornando a memória de cálculo completa
-- [ ] **Suíte de testes automatizados (TDD) + CI:** cobrir cálculos financeiros, matching *fail-closed* e parsers HTML (com mocks) via **Pytest**, **Jest** e **GitHub Actions**
+- [ ] **Suíte de testes automatizados (TDD) + CI:** cobrir cálculos financeiros, matching *fail-closed* e parsers HTML/PDF (com mocks) via **Pytest**, **Jest** e **GitHub Actions**
 - [ ] **Modularização por fontes:** desacoplar `scraper.py` em provedores isolados (`sources/paraguay/` e `sources/brazil/`) com interface padronizada e timeouts individuais
 
 ### Fase 3: Rastreabilidade, Inteligência de Compra e UX
@@ -154,9 +156,9 @@ O plano de evolução está dividido em fases sequenciais abrangendo **Engenhari
 - [ ] **Economia consolidada da lista inteira:** calcular a estratégia combinada ótima (quais itens comprar no Paraguai e quais comprar no Brasil), economia total e filtros na interface
 - [ ] **Simulador tributário e planejamento de viagem:** módulo separado para cota de isenção alfandegária, tributação excedente e custo de deslocamento
 
-### Fase 4: Hardening e Produção
-- [ ] Resiliência operacional (TTL configurável de cache, semáforo de concorrência, SQLite em modo WAL e monitoramento de falhas por scraper)
-- [ ] Publicação web com autenticação, sincronização de listas e estrutura comercial
+### Fase 4: Hardening e Escala Comercial
+- [ ] Resiliência operacional (TTL configurável de cache, semáforo de concorrência, observabilidade e monitoramento de falhas por scraper)
+- [ ] Autenticação de usuários, sincronização de listas salvas e estrutura comercial
 
 ---
 
@@ -166,17 +168,17 @@ O plano de evolução está dividido em fases sequenciais abrangendo **Engenhari
 ComparaGuai/
 ├── backend/
 │   ├── calculations.py   # Cálculos de câmbio, spreads e meios de pagamento (em refatoração para Decimal)
-│   ├── database.py       # Conexão, auto-inicialização e persistência SQLite
-│   ├── main.py           # Rotas e API FastAPI
+│   ├── database.py       # Conexão, auto-inicialização e persistência (SQLite / PostgreSQL)
+│   ├── main.py           # Rotas e API FastAPI (importação por URL e upload de PDF)
 │   ├── models.py         # Modelos e schemas de dados
-│   ├── scraper.py        # Scrapers PY/BR, Autocomplete e matching (em modularização para sources/)
+│   ├── scraper.py        # Scrapers PY/BR (curl_cffi), parser de PDF (PyMuPDF), Autocomplete e matching
 │   ├── requirements.txt  # Dependências Python
 │   ├── Dockerfile        # Imagem do back-end (Python 3.12 + Uvicorn)
 │   └── .dockerignore
 ├── frontend/
 │   ├── src/
 │   │   ├── assets/       # Imagens e recursos visuais
-│   │   ├── App.tsx       # Interface principal, input do link e cards comparativos
+│   │   ├── App.tsx       # Interface principal, abas de link/PDF e cards comparativos
 │   │   ├── api.ts        # Cliente de integração com a API
 │   │   ├── theme.css     # Estilização e tema
 │   │   └── types.ts      # Tipagens TypeScript
